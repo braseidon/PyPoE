@@ -975,11 +975,14 @@ class TranslationQuantifierHandler(TranslationReprMixin):
 
     regex = None
 
-    __slots__ = ["index_handlers", "string_handlers"]
+    __slots__ = ["index_handlers", "string_handlers", "index_handler_args"]
 
     def __init__(self):
         self.index_handlers: Dict[str, List[int]] = defaultdict(list)
         self.string_handlers: Dict[str, List[int]] = defaultdict(list)
+        # handler name -> stat index -> the stat indexes written after it
+        # ("alternate_tree_version_keystone 3 1 4" -> {3: [1, 4]})
+        self.index_handler_args: Dict[str, Dict[int, List[int]]] = defaultdict(dict)
 
     def __eq__(self, other: Any) -> bool:
         if not isinstance(other, TranslationQuantifierHandler):
@@ -1063,7 +1066,10 @@ class TranslationQuantifierHandler(TranslationReprMixin):
                     try:
                         # 3.30 added trailing arguments after the stat index
                         # ("display_indexable_support 2 1"); the first number is still the index.
-                        self.index_handlers[handler.id].append(int(args[0].split()[0]))
+                        parts = [int(p) for p in args[0].split()]
+                        self.index_handlers[handler.id].append(parts[0])
+                        if len(parts) > 1:
+                            self.index_handler_args[handler.id][parts[0]] = parts[1:]
                     except (ValueError, IndexError) as e:
                         warnings.warn(
                             f'Broken quantifier "{string}" - Error: {e.args[0]}', TranslationWarning
@@ -1100,18 +1106,31 @@ class TranslationQuantifierHandler(TranslationReprMixin):
             The format strings for each value
         """
         values = list(values)
+        raw = list(values)
         formats = [noop_quantifier for r in is_range]
         for handler_name in self.index_handlers:
             f = self._get_handler_func(handler_name)
             if f is None:
                 continue
             for index in self.index_handlers[handler_name]:
+                context = []
+                if getattr(f, "takes_context", False):
+                    # the other stats' values the handler was written with; a rolled range
+                    # that is not one fixed value is passed as None
+                    for other in self.index_handler_args.get(handler_name, {}).get(index, []):
+                        v = raw[other - 1]
+                        if is_range[other - 1]:
+                            v = v[0] if v[0] == v[1] else None
+                        context.append(v)
                 index -= 1
                 if is_range[index]:
-                    values[index] = (f.handler(values[index][0]), f.handler(values[index][1]))
+                    values[index] = (
+                        f.handler(values[index][0], *context),
+                        f.handler(values[index][1], *context),
+                    )
                     formats[index] = f
                 else:
-                    values[index] = f.handler(values[index])
+                    values[index] = f.handler(values[index], *context)
                     formats[index] = f
 
         for i, value in enumerate(values):
@@ -2386,6 +2405,37 @@ hardcoded_translation_file = property(
 )
 
 
+class TQAlternateTreeKeystone(TranslationQuantifier):
+    """
+    PoE1 3.30.0 "alternate_tree_version_keystone <keystone> <version> <revision>": the name a
+    timeless jewel line prints for its keystone choice, from AlternateTreeVersionKeystones
+    (one row per version, keystone index and revision).
+    """
+
+    takes_context = True
+    placeholder = "&lt;conqueror&gt;"
+
+    def __init__(self, relational_reader: RelationalReader):
+        self.names = {}
+        for row in relational_reader["AlternateTreeVersionKeystones.dat64"]:
+            # Unknown0 = keystone index (1-based), Unknown1 = revision
+            key = (row["Version"].rowid, row["Unknown0"], row["Unknown1"])
+            self.names[key] = row["Conqueror"]
+        super().__init__(id="alternate_tree_version_keystone", handler=self.handle)
+
+    def range_format(self, v: tuple, _):
+        return v[0] if v[0] == v[1] else self.placeholder
+
+    def handle(self, v, version=None, revision=None):
+        # a keystone replaced in a later revision has one row per revision; a jewel prints the
+        # newest row at or below its own revision
+        for rev in range(revision or 0, -1, -1):
+            name = self.names.get((version, v, rev))
+            if name is not None:
+                return name
+        return self.placeholder
+
+
 def install_data_dependant_quantifiers(relational_reader: RelationalReader):
     """
     Install data dependant quantifiers into this class.
@@ -2511,6 +2561,29 @@ def install_data_dependant_quantifiers(relational_reader: RelationalReader):
             index_start=1,
             value_column="DisplayText",
             placeholder="Legacy of &lt;Utility Flask&gt;",
+        )
+
+    if relational_reader.specification.sequel == 1:
+        # PoE1 3.30.0: the timeless jewel and ring radius lines print names from these tables.
+        # dat-schema has not named the AlternateTreeVersions display name column yet (Unknown7).
+        TQRelationalData(
+            id="alternate_tree_version_name",
+            relational_reader=relational_reader,
+            table="AlternateTreeVersions.dat64",
+            value_column="Unknown7",
+            placeholder="&lt;conquerors&gt;",
+        )
+
+        TQAlternateTreeKeystone(relational_reader=relational_reader)
+
+        TQRelationalData(
+            id="passive_jewel_radius",
+            relational_reader=relational_reader,
+            table="PassiveJewelRadii.dat64",
+            index_start=1,
+            value_column="ClientString",
+            format_value=lambda client_string: client_string["Text"],
+            placeholder="&lt;radius&gt;",
         )
 
     TranslationQuantifierHandler.init()
@@ -2865,14 +2938,16 @@ TranslationQuantifier(
 )
 
 # PoE1 3.30.0: the timeless jewel line names its conqueror and keystone through these two
-# ("alternate_tree_version_name 1 alternate_tree_version_keystone 3 1 4"); values pass through unchanged
+# ("alternate_tree_version_name 1 alternate_tree_version_keystone 3 1 4"); replaced with the
+# name lookups by install_data_dependant_quantifiers, as is passive_jewel_radius below
 TranslationQuantifier(
     id="alternate_tree_version_name",
 )
 
+# one argument: the numbers after a handler name arrive as a single piece ("3 1 4"), so a
+# larger arg_size would swallow the handler that follows (reminderstring)
 TranslationQuantifier(
     id="alternate_tree_version_keystone",
-    arg_size=3,
 )
 
 # PoE1 3.30.0: new single-argument handlers, each an index into a game table. Not resolved to
