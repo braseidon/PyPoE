@@ -2586,6 +2586,57 @@ def install_data_dependant_quantifiers(relational_reader: RelationalReader):
             placeholder="&lt;radius&gt;",
         )
 
+        # PoE1 3.30.0: name lookups for lines that print the value through an index handler.
+        # The fishing tables carry their 1-based index; the others are counted from row 1.
+        TQRelationalData(
+            id="fishing_lure_type",
+            relational_reader=relational_reader,
+            table="FishingLureTypes.dat64",
+            index_column="Unknown0",
+            placeholder="&lt;lure&gt;",
+        )
+
+        TQRelationalData(
+            id="fishing_hook_type",
+            relational_reader=relational_reader,
+            table="FishingHookTypes.dat64",
+            index_column="Unknown0",
+            placeholder="&lt;hook&gt;",
+        )
+
+        TQRelationalData(
+            id="minion_doubling_type",
+            relational_reader=relational_reader,
+            table="MinionDoublingStatTypes.dat64",
+            index_start=1,
+            placeholder="&lt;minion type&gt;",
+        )
+
+        TQRelationalData(
+            id="shaper_apparition_ability",
+            relational_reader=relational_reader,
+            table="ShaperApparitionAbility.dat64",
+            index_start=1,
+            placeholder="&lt;Shaper ability&gt;",
+        )
+
+        TQRelationalData(
+            id="elder_guardian_index",
+            relational_reader=relational_reader,
+            table="ElderGuardians.dat64",
+            index_start=1,
+            placeholder="&lt;Elder Guardian&gt;",
+        )
+
+        TQRelationalData(
+            id="atlas_exile_citadel_index",
+            relational_reader=relational_reader,
+            table="AtlasExiles.dat64",
+            index_start=1,
+            value_column="CitadelName",
+            placeholder="&lt;Citadel&gt;",
+        )
+
     TranslationQuantifierHandler.init()
 
 
