@@ -1401,7 +1401,7 @@ specification = Specification(
                     key="AlternateTreeVersions.dat",
                 ),
                 Field(
-                    name="Unknown0",
+                    name="StatValue",
                     type="int",
                 ),
                 Field(
@@ -1409,7 +1409,7 @@ specification = Specification(
                     type="ref|string",
                 ),
                 Field(
-                    name="Unknown1",
+                    name="InternalVersion",
                     type="int",
                 ),
             ),
@@ -1458,7 +1458,7 @@ specification = Specification(
                     type="int",
                 ),
                 Field(
-                    name="Unknown7",
+                    name="Name",
                     type="ref|string",
                 ),
             ),

@@ -19,7 +19,7 @@ Description
 
 Utilities for parsing and using GGG translations.
 
-The translation GGG provides are generally suffixed by _descriptions.txt and
+The translation GGG provides are generally suffixed by _descriptions.csd and
 can be found in the MetaData/StatDescriptions/ folder.
 
 Agreement
@@ -422,6 +422,12 @@ class TranslationLanguage(TranslationReprMixin):
 
             match = ts.match_range(test_values)
             temp.append((match, ts))
+
+        # Prefer matching strings that carry the requested restriction
+        if restriction:
+            restricted = [t for t in temp if t[0] > 0 and restriction in t[1].restrictions]
+            if restricted:
+                temp = restricted
 
         # Only the highest scoring/matching translation...
         rating, ts = max(temp, key=lambda x: x[0], default=(0, None))
@@ -1054,25 +1060,34 @@ class TranslationQuantifierHandler(TranslationReprMixin):
             quantifier string
         """
         values = iter(self.regex.split(string))
-
         for partial in values:
             partial = partial.strip()
             if partial == "":
                 continue
             handler = self.handlers.get(partial)
             if handler:
-                args = [values.__next__() for i in range(0, handler.arg_size)]
+                # As of version 3.30, translation quantifiers sometimes take more than one stat index argument
+                args = values.__next__().split() if handler.arg_size > 0 else []
+                args_found = len(args)
+                # the stat indexes written after the handler's own ("alternate_tree_version_keystone
+                # 3 1 4" -> 1 and 4): the other stats a context-taking handler reads
+                trailing = args[handler.arg_size :]
+                if args_found != handler.arg_size:
+                    args = args[: handler.arg_size]
+                    if not (trailing and getattr(handler, "takes_context", False)):
+                        warnings.warn(
+                            f"Quantifier {partial} expects {handler.arg_size} argument(s), but found {args_found}.",
+                            TranslationWarning,
+                        )
                 if handler.type == TranslationQuantifier.QuantifierTypes.INT:
                     try:
-                        # 3.30 added trailing arguments after the stat index
-                        # ("display_indexable_support 2 1"); the first number is still the index.
-                        parts = [int(p) for p in args[0].split()]
-                        self.index_handlers[handler.id].append(parts[0])
-                        if len(parts) > 1:
-                            self.index_handler_args[handler.id][parts[0]] = parts[1:]
+                        indexes = [int(x) for x in args]
+                        self.index_handlers[handler.id].extend(indexes)
+                        if trailing:
+                            self.index_handler_args[handler.id][indexes[0]] = [int(x) for x in trailing]
                     except (ValueError, IndexError) as e:
                         warnings.warn(
-                            f'Broken quantifier "{string}" - Error: {e.args[0]}', TranslationWarning
+                            f'Broken quantifier "{string}" - Error: {e}', TranslationWarning
                         )
                 elif handler.type == TranslationQuantifier.QuantifierTypes.STRING:
                     self.string_handlers[handler.id] = args
@@ -1330,6 +1345,7 @@ class TQRelationalData(TranslationQuantifier):
         convert_type: str = None,
         format_value: Callable = None,
         index_start: int = 0,
+        arg_size: int = 1,
     ):
         self.table = relational_reader[table]
         if index_column and index_column not in self.table.index:
@@ -1342,11 +1358,18 @@ class TQRelationalData(TranslationQuantifier):
         self.format_value = format_value or str
         self.index_start = index_start
         super().__init__(
-            id=id, handler=self.handle, reverse_handler=None if format_value else self.reverse
+            id=id,
+            handler=self.handle,
+            reverse_handler=None if format_value else self.reverse,
+            arg_size=arg_size,
         )
 
     def range_format(self, v: tuple, _):
-        return v[0] if v[0] == v[1] else self.placeholder
+        if v[0] == v[1]:
+            return v[0]
+        if self.placeholder:
+            return self.placeholder
+        return f"({v[0]}-{v[1]})"
 
     def handle(self, v):
         try:
@@ -1536,7 +1559,7 @@ class TranslationFile(AbstractFileReadOnly):
 
     Translation files can be found in the following folder in the content.ggpk:
 
-    Metadata/StatDescriptions/xxx_descriptions.txt
+    Metadata/StatDescriptions/xxx_descriptions.csd
 
     Attributes
     ----------
@@ -1557,7 +1580,9 @@ class TranslationFile(AbstractFileReadOnly):
         # noqa
     }
 
+    # Some stat IDs need to be manually mapped to IDs in ClientStrings.dat
     _CLIENT_STRINGS_LOOKUP = {
+        # PoE 1
         "map_is_uber_map": "ItemPopupUnmodifiableExceptChaosOrbs",
         "local_influence_mod_requires_celestial_boss_presence": "InfluenceStatConditionPresenceCelestialBoss",
         "local_influence_mod_requires_unique_monster_presence": "InfluenceStatConditionPresenceUniqueMonster",
@@ -1627,6 +1652,7 @@ class TranslationFile(AbstractFileReadOnly):
 
     def _read(self, buffer, *args, **kwargs):
         translation_index = 0
+        included = set()
         self.translations = []
         data = buffer.read().decode("utf-16")
 
@@ -1761,6 +1787,16 @@ class TranslationFile(AbstractFileReadOnly):
                 if not all_strings_restricted:
                     self.translations.append(translation)
                     for translation_id in translation.ids:
+                        # A description in this file overrides included descriptions of the same stat
+                        hashed = [
+                            t
+                            for t in self.translations_hash.get(translation_id, [])
+                            if id(t) not in included
+                        ]
+                        if hashed:
+                            self.translations_hash[translation_id] = hashed
+                        else:
+                            self.translations_hash.pop(translation_id, None)
                         self._add_translation_hashed(translation_id, translation)
                 translation_index += 1
 
@@ -1774,11 +1810,13 @@ class TranslationFile(AbstractFileReadOnly):
                     include_file = match.group("include").replace("\\", "/")
                     other_tf = self._parent.get_file(include_file)
                     self.merge(other_tf)
+                    included.update(id(t) for t in other_tf.translations)
                     translation_index += len(other_tf.translations)
                 elif self._base_dir:
                     real_path = os.path.join(self._base_dir, match.group("include"))
                     other_tf = TranslationFile(real_path, base_dir=self._base_dir)
                     self.merge(other_tf)
+                    included.update(id(t) for t in other_tf.translations)
                     translation_index += len(other_tf.translations)
                 else:
                     warnings.warn(
@@ -2183,8 +2221,8 @@ class TranslationFileCache(AbstractFileCache[TranslationFile]):
         added Metadata automatically.
 
         That means the following is equivalent:
-        obj['stat_descriptions.txt']
-        obj.get_file('Metadata/StatDescriptions/stat_descriptions.txt')
+        obj['stat_descriptions.csd']
+        obj.get_file('Metadata/StatDescriptions/stat_descriptions.csd')
 
         Parameters
         ----------
@@ -2233,18 +2271,8 @@ class TranslationFileCache(AbstractFileCache[TranslationFile]):
             the specified TranslationFile
         """
 
-        if self.sequel == 2:
+        if file_name.endswith(".txt") and file_name not in self.files:
             file_name = file_name.replace(".txt", ".csd")
-        elif file_name.endswith(".txt") and self.file_system.index:
-            # PoE1 3.30.0 renamed the stat description files .txt -> .csd, same format.
-            # Callers and older clients still ask for .txt; use .csd when it is the one present.
-            csd_name = file_name[:-4] + ".csd"
-            try:
-                self.file_system.index.get_file_record(csd_name)
-            except FileNotFoundError:
-                pass
-            else:
-                file_name = csd_name
 
         if file_name not in self.files:
             tf = self._create_instance(file_name=file_name)
@@ -2316,7 +2344,6 @@ def get_custom_translation_file(sequel=1) -> TranslationFile:
     TranslationFile
         the currently loaded custom translation file
     """
-    global _custom_translation_file
     if _custom_translation_file is None:
         set_custom_translation_file(sequel=sequel)
     return _custom_translation_file
@@ -2368,7 +2395,6 @@ def get_hardcoded_translation_file(sequel=1) -> TranslationFile:
     TranslationFile
         the currently loaded hardcoded translation file
     """
-    global _hardcoded_translation_file
     if _hardcoded_translation_file is None:
         set_hardcoded_translation_file(sequel=sequel)
     return _hardcoded_translation_file
@@ -2418,8 +2444,8 @@ class TQAlternateTreeKeystone(TranslationQuantifier):
     def __init__(self, relational_reader: RelationalReader):
         self.names = {}
         for row in relational_reader["AlternateTreeVersionKeystones.dat64"]:
-            # Unknown0 = keystone index (1-based), Unknown1 = revision
-            key = (row["Version"].rowid, row["Unknown0"], row["Unknown1"])
+            # StatValue = keystone index (1-based), InternalVersion = revision
+            key = (row["Version"].rowid, row["StatValue"], row["InternalVersion"])
             self.names[key] = row["Conqueror"]
         super().__init__(id="alternate_tree_version_keystone", handler=self.handle)
 
@@ -2466,74 +2492,11 @@ def install_data_dependant_quantifiers(relational_reader: RelationalReader):
         placeholder="&lt;random Tempest modifier&gt;",
     )
 
-    if relational_reader.specification.sequel == 1:
-        TQRelationalData(
-            id="display_indexable_support",
-            relational_reader=relational_reader,
-            table="IndexableSupportGems.dat64",
-            index_column="Index",
-            placeholder="&lt;random Support Gem&gt;",
-        )
-
-        TQRelationalData(
-            id="display_indexable_non_active_support",
-            relational_reader=relational_reader,
-            table="IndexableNonActiveSupportGems.dat64",
-            index_column="Index",
-            placeholder="&lt;random Support Gem (without Active Skill)&gt;",
-        )
-
     TQRelationalData(
         id="tree_expansion_jewel_passive",
         relational_reader=relational_reader,
         table="PassiveTreeExpansionJewelSizes.dat64",
     )
-
-    if relational_reader.specification.sequel == 1:
-        TQRelationalData(
-            id="affliction_reward_type",
-            relational_reader=relational_reader,
-            table="AfflictionRewardTypeVisuals.dat64",
-            index_column="AfflictionRewardTypes",
-            placeholder="&lt;Delirium reward&gt;",
-        )
-
-    if relational_reader.specification.sequel == 1:
-        TQRelationalData(
-            id="display_indexable_skill",
-            relational_reader=relational_reader,
-            table="IndexableSkillGems.dat64",
-            index_column="Index",
-            placeholder="&lt;random Skill&gt;",
-        )
-
-    # if relational_reader.specification.sequel == 1:
-    #     TQRelationalData(
-    #         id="display_indexable_non_active_support",
-    #         relational_reader=relational_reader,
-    #         table="IndexableSupportGems.dat64",
-    #         index_column="Index",
-    #         placeholder="&lt;random Support Gem&gt;",
-    #     )
-
-    if relational_reader.specification.sequel == 2:
-        TQRelationalData(
-            id="ultimatum_wager_type_hash",
-            relational_reader=relational_reader,
-            table="UltimatumWagerTypes.dat64",
-            index_column="HASH16",
-            value_column="DisplayText",
-        )
-
-    if relational_reader.specification.sequel == 2:
-        TQRelationalData(
-            id="specific_skill",
-            relational_reader=relational_reader,
-            table="SkillGemsForUniqueStat.dat64",
-            index_column="Index",
-            value_column="SkillGems",
-            format_value=lambda r: " and ".join(skill["BaseItemType"]["Name"] for skill in r),
-        )
 
     TQRelationalData(
         id="passive_hash",
@@ -2544,7 +2507,132 @@ def install_data_dependant_quantifiers(relational_reader: RelationalReader):
         placeholder="&lt;random Passive Skill&gt;",
     )
 
+    # PoE1
+    if relational_reader.specification.sequel == 1:
+        # TODO: This quantifier is supposed to take 2 stat index arguments, but this doesn't work yet.
+        TQRelationalData(
+            id="display_indexable_support",
+            relational_reader=relational_reader,
+            table="IndexableSupportGems.dat64",
+            index_column="Index",
+            placeholder="&lt;random Support Gem&gt;",
+            # arg_size=2,
+        )
+
+        TQRelationalData(
+            id="affliction_reward_type",
+            relational_reader=relational_reader,
+            table="AfflictionRewardTypeVisuals.dat64",
+            index_column="AfflictionRewardTypes",
+            placeholder="&lt;Delirium reward&gt;",
+        )
+
+        # TODO: This quantifier is supposed to take 2 stat index arguments, but this doesn't work yet.
+        TQRelationalData(
+            id="display_indexable_skill",
+            relational_reader=relational_reader,
+            table="IndexableSkillGems.dat64",
+            index_column="Index",
+            placeholder="&lt;random Skill&gt;",
+            # arg_size=2,
+        )
+
+        TQRelationalData(
+            id="alternate_tree_version_name",
+            relational_reader=relational_reader,
+            table="AlternateTreeVersions.dat64",
+            value_column="Name",
+        )
+
+        # the keystone name depends on the jewel's version and revision, the stats written after
+        # its index ("alternate_tree_version_keystone 3 1 4")
+        TQAlternateTreeKeystone(relational_reader=relational_reader)
+
+        TQRelationalData(
+            id="passive_jewel_radius",
+            relational_reader=relational_reader,
+            table="PassiveJewelRadii.dat64",
+            index_start=1,
+            value_column="ClientString",
+            # placeholder="&lt;random Jewel radius&gt;",
+            format_value=lambda v: v["Text"],
+        )
+
+        TQRelationalData(
+            id="shaper_apparition_ability",
+            relational_reader=relational_reader,
+            table="ShaperApparitionAbility.dat64",
+            index_start=1,
+            value_column="Name",
+            placeholder="&lt;random Shaper Memory Skill&gt;",
+        )
+
+        TQRelationalData(
+            id="minion_doubling_type",
+            relational_reader=relational_reader,
+            table="MinionDoublingStatTypes.dat64",
+            index_start=1,
+            index_column="Index",
+            value_column="Name",
+            placeholder="&lt;random Minion Type&gt;",
+        )
+
+        # TODO: Figure out which table this uses
+        # TQRelationalData(
+        #     id="pelagic_pearl_slot",
+        #     relational_reader=relational_reader,
+        #     table=".dat64",
+        #     index_start=1,
+        #     placeholder="&lt;random slot&gt;",
+        # )
+
+        # TODO: This quantifier is supposed to take 2 stat index arguments, but this doesn't work yet.
+        TQRelationalData(
+            id="display_indexable_non_active_support",
+            relational_reader=relational_reader,
+            table="IndexableNonActiveSupportGems.dat64",
+            index_column="Index",
+            placeholder="&lt;random Support Gem&gt;",
+            # arg_size=2,
+        )
+
+        TQRelationalData(
+            id="fishing_lure_type",
+            relational_reader=relational_reader,
+            table="FishingLureTypes.dat64",
+            index_start=1,
+            value_column="Name",
+            placeholder="&lt;random Fishing Lure&gt;",
+        )
+
+        TQRelationalData(
+            id="fishing_hook_type",
+            relational_reader=relational_reader,
+            table="FishingHookTypes.dat64",
+            index_start=1,
+            value_column="Name",
+            placeholder="&lt;random Fishing Hook&gt;",
+        )
+
+    # PoE2
     if relational_reader.specification.sequel == 2:
+        TQRelationalData(
+            id="ultimatum_wager_type_hash",
+            relational_reader=relational_reader,
+            table="UltimatumWagerTypes.dat64",
+            index_column="HASH16",
+            value_column="DisplayText",
+        )
+
+        TQRelationalData(
+            id="specific_skill",
+            relational_reader=relational_reader,
+            table="SkillGemsForUniqueStat.dat64",
+            index_column="Index",
+            value_column="SkillGems",
+            format_value=lambda r: " and ".join(skill["BaseItemType"]["Name"] for skill in r),
+        )
+
         TQRelationalData(
             id="passive_keystone_index",
             relational_reader=relational_reader,
@@ -2564,62 +2652,8 @@ def install_data_dependant_quantifiers(relational_reader: RelationalReader):
         )
 
     if relational_reader.specification.sequel == 1:
-        # PoE1 3.30.0: the timeless jewel and ring radius lines print names from these tables.
-        # dat-schema has not named the AlternateTreeVersions display name column yet (Unknown7).
-        TQRelationalData(
-            id="alternate_tree_version_name",
-            relational_reader=relational_reader,
-            table="AlternateTreeVersions.dat64",
-            value_column="Unknown7",
-            placeholder="&lt;conquerors&gt;",
-        )
-
-        TQAlternateTreeKeystone(relational_reader=relational_reader)
-
-        TQRelationalData(
-            id="passive_jewel_radius",
-            relational_reader=relational_reader,
-            table="PassiveJewelRadii.dat64",
-            index_start=1,
-            value_column="ClientString",
-            format_value=lambda client_string: client_string["Text"],
-            placeholder="&lt;radius&gt;",
-        )
-
-        # PoE1 3.30.0: name lookups for lines that print the value through an index handler.
-        # The fishing tables carry their 1-based index; the others are counted from row 1.
-        TQRelationalData(
-            id="fishing_lure_type",
-            relational_reader=relational_reader,
-            table="FishingLureTypes.dat64",
-            index_column="Unknown0",
-            placeholder="&lt;lure&gt;",
-        )
-
-        TQRelationalData(
-            id="fishing_hook_type",
-            relational_reader=relational_reader,
-            table="FishingHookTypes.dat64",
-            index_column="Unknown0",
-            placeholder="&lt;hook&gt;",
-        )
-
-        TQRelationalData(
-            id="minion_doubling_type",
-            relational_reader=relational_reader,
-            table="MinionDoublingStatTypes.dat64",
-            index_start=1,
-            placeholder="&lt;minion type&gt;",
-        )
-
-        TQRelationalData(
-            id="shaper_apparition_ability",
-            relational_reader=relational_reader,
-            table="ShaperApparitionAbility.dat64",
-            index_start=1,
-            placeholder="&lt;Shaper ability&gt;",
-        )
-
+        # PoE1 3.30.0: name lookups for lines that print the value through an index handler,
+        # counted from row 1.
         TQRelationalData(
             id="elder_guardian_index",
             relational_reader=relational_reader,
@@ -2995,8 +3029,8 @@ TranslationQuantifier(
     id="alternate_tree_version_name",
 )
 
-# one argument: the numbers after a handler name arrive as a single piece ("3 1 4"), so a
-# larger arg_size would swallow the handler that follows (reminderstring)
+# one argument: the stat index; the version and revision indexes written after it are kept as
+# the handler's context (TranslationQuantifierHandler.index_handler_args)
 TranslationQuantifier(
     id="alternate_tree_version_keystone",
 )
@@ -3017,6 +3051,11 @@ for _handler_id in (
 
 # These will be replaced by install_data_dependant_quantifiers
 TranslationQuantifier(
+    id="reminderstring",
+    type=TranslationQuantifier.QuantifierTypes.STRING,
+)
+
+TranslationQuantifier(
     id="mod_value_to_item_class",
 )
 
@@ -3025,15 +3064,7 @@ TranslationQuantifier(
 )
 
 TranslationQuantifier(
-    id="display_indexable_support",
-)
-
-TranslationQuantifier(
     id="tree_expansion_jewel_passive",
-)
-
-TranslationQuantifier(
-    id="affliction_reward_type",
 )
 
 TranslationQuantifier(
@@ -3041,7 +3072,59 @@ TranslationQuantifier(
 )
 
 TranslationQuantifier(
-    id="metamorphosis_reward_description",
+    id="display_indexable_support",
+)
+
+TranslationQuantifier(
+    id="affliction_reward_type",
+)
+
+TranslationQuantifier(
+    id="display_indexable_skill",
+)
+
+TranslationQuantifier(
+    id="alternate_tree_version_name",
+)
+
+TranslationQuantifier(
+    id="alternate_tree_version_keystone",
+)
+
+TranslationQuantifier(
+    id="passive_jewel_radius",
+)
+
+TranslationQuantifier(
+    id="shaper_apparition_ability",
+)
+
+TranslationQuantifier(
+    id="minion_doubling_type",
+)
+
+TranslationQuantifier(
+    id="pelagic_pearl_slot",
+)
+
+TranslationQuantifier(
+    id="display_indexable_non_active_support",
+)
+
+TranslationQuantifier(
+    id="fishing_lure_type",
+)
+
+TranslationQuantifier(
+    id="fishing_hook_type",
+)
+
+TranslationQuantifier(
+    id="atlas_exile_citadel_index",
+)
+
+TranslationQuantifier(
+    id="elder_guardian_index",
 )
 
 TranslationQuantifier(
@@ -3053,24 +3136,11 @@ TranslationQuantifier(
 )
 
 TranslationQuantifier(
-    id="reminderstring",
-    type=TranslationQuantifier.QuantifierTypes.STRING,
-)
-
-TranslationQuantifier(
-    id="display_indexable_skill",
-)
-
-TranslationQuantifier(
     id="passive_keystone_index",
 )
 
 TranslationQuantifier(
     id="mages_legacy_index",
-)
-
-TranslationQuantifier(
-    id="display_indexable_non_active_support",
 )
 
 TranslationQuantifierHandler.init()

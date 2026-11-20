@@ -42,8 +42,8 @@ from functools import partialmethod
 
 from PyPoE.cli.core import Msg, console
 from PyPoE.cli.exporter import config
+from PyPoE.cli.exporter.wiki import parser
 from PyPoE.cli.exporter.wiki.handler import ExporterHandler, ExporterResult
-from PyPoE.cli.exporter.wiki.parser import BaseParser, WikiCondition
 
 # Self
 from PyPoE.poe import poe1constants as constants
@@ -65,9 +65,11 @@ class OutOfBoundsWarning(UserWarning):
     pass
 
 
-class ModWikiCondition(WikiCondition):
+class ModWikiCondition(parser.WikiCondition):
     COPY_KEYS = ("tier_text",)
-    COPY_CONDITIONS = {"tags": WikiCondition.tagsets_equal}
+    COPY_CONDITIONS = {
+        "tags": parser.WikiCondition.tagsets_equal,
+    }
 
     NAME = "Mod"
 
@@ -134,7 +136,7 @@ class ModsHandler(ExporterHandler):
         self.add_format_argument(parser)
 
 
-class ModParser(BaseParser):
+class ModParser(parser.BaseParser):
     # Load files in advance
     _files = [
         "Mods.datc64",
@@ -143,11 +145,11 @@ class ModParser(BaseParser):
 
     # Load translations in advance
     _translations = [
-        "map_stat_descriptions.txt",
+        "map_stat_descriptions.csd",
     ]
 
     _mod_column_index_filter = partialmethod(
-        BaseParser._column_index_filter,
+        parser.BaseParser._column_index_filter,
         dat_file_name="Mods.dat64",
         error_msg="Several areas have not been found:\n%s",
     )
@@ -274,22 +276,9 @@ class ModParser(BaseParser):
             if mod["GameMode"] is not None:
                 data["game_mode"] = mod["GameMode"]
 
-            stats = []
-            values = []
-            buffstats = mod["BuffTemplate"]["StatsKey"] if mod["BuffTemplate"] else []
-            for i in constants.MOD_STATS_RANGE:
-                k = mod["StatsKey%s" % i]
-                if k is None or k in buffstats:
-                    continue
-
-                stat = k["Id"]
-                value = mod["Stat%sMin" % i], mod["Stat%sMax" % i]
-
-                if value[0] == 0 and value[1] == 0:
-                    continue
-
-                stats.append(stat)
-                values.append(value)
+            buffstats = mod["BuffTemplate"]["Stats"] if mod["BuffTemplate"] else []
+            stats = [s[0]["Id"] for s in mod["Stats"] if s[0] and s[0] not in buffstats]
+            values = [[s[1], s[2]] for s in mod["Stats"] if s[0] and s[0] not in buffstats]
 
             data["stat_text"] = "<br>".join(self._get_stats(stats, values, mod))
             if mod["BuffTemplate"] and mod["BuffTemplate"]["AuraRadius"]:
@@ -301,7 +290,7 @@ class ModParser(BaseParser):
                 )
 
             # Veiled modifiers
-            if mod["Domain"] == 26:
+            if mod["Domain"] == constants.MOD_DOMAIN.VEILED:
                 data["stat_text"] = re.sub(
                     r"<veiled (\w+) (.+)>",
                     lambda match: f"{{{{Veiled|{match.group(1)}|{match.group(2)}}}}}",
@@ -374,7 +363,7 @@ class ModParser(BaseParser):
 
     @deprecated(message="Will be done in-wiki in the future - non functional")
     def tempest(self, parsed_args):
-        tf = self.tc["map_stat_descriptions.txt"]
+        tf = self.tc["map_stat_descriptions.csd"]
         data = []
         for mod in self.rr["Mods.dat64"]:
             # Is it a tempest mod?
@@ -385,25 +374,12 @@ class ModParser(BaseParser):
             if not mod["Name"]:
                 continue
 
-            stats = []
-            for i in constants.MOD_STATS_RANGE:
-                stat = mod["StatsKey%s" % i]
-                if stat:
-                    stats.append(stat)
-
             info = {}
             info["name"] = mod["Name"]
             effects = []
 
-            stat_ids = [st["Id"] for st in stats]
-            stat_values = []
-
-            for i, stat in enumerate(stats):
-                j = i + 1
-                values = [mod["Stat%sMin" % j], mod["Stat%sMax" % j]]
-                if values[0] == values[1]:
-                    values = values[0]
-                stat_values.append(values)
+            stat_ids = [s[0]["Id"] for s in mod["Stats"] if s[0]]
+            stat_values = [[s[1], s[2]] for s in mod["Stats"] if s[0]]
 
             try:
                 index = stat_ids.index("map_summon_exploding_buff_storms")

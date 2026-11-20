@@ -59,7 +59,7 @@ class OutOfBoundsWarning(UserWarning):
     pass
 
 
-class WikiCondition(parser.WikiCondition):
+class ModWikiCondition(parser.WikiCondition):
     COPY_KEYS = ("tier_text",)
     COPY_CONDITIONS = {
         "tags": parser.WikiCondition.tagsets_equal,
@@ -124,7 +124,7 @@ class ModParser(parser.BaseParser):
 
     # Load translations in advance
     _translations = [
-        "map_stat_descriptions.txt",
+        "map_stat_descriptions.csd",
     ]
 
     _mod_column_index_filter = partialmethod(
@@ -278,22 +278,9 @@ class ModParser(parser.BaseParser):
                     [k["GrantedEffect"]["Id"] for k in mod["GrantedEffectsPerLevel"]]
                 )
 
-            stats = []
-            values = []
-            buffstats = mod["BuffTemplate"]["StatsKey"] if mod["BuffTemplate"] else []
-            for i in constants.MOD_STATS_RANGE:
-                k = mod["StatsKey%s" % i]
-                if k is None or k in buffstats:
-                    continue
-
-                stat = k["Id"]
-                value = mod["Stat%sMin" % i], mod["Stat%sMax" % i]
-
-                if value[0] == 0 and value[1] == 0:
-                    continue
-
-                stats.append(stat)
-                values.append(value)
+            buffstats = mod["BuffTemplate"]["Stats"] if mod["BuffTemplate"] else []
+            stats = [s[0]["Id"] for s in mod["Stats"] if s[0] and s[0] not in buffstats]
+            values = [[s[1], s[2]] for s in mod["Stats"] if s[0] and s[0] not in buffstats]
 
             infobox["stat_text"] = parser.process_keywords(
                 "<br>".join(self._get_stats(stats, values, mod))
@@ -323,7 +310,7 @@ class ModParser(parser.BaseParser):
             # and then sell price back to the vendor is 11% of that
             # mod_prices...
 
-            cond = WikiCondition(
+            cond = ModWikiCondition(
                 data=infobox,
                 cmdargs=parsed_args,
             )
