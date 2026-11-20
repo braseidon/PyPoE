@@ -25222,8 +25222,9 @@ specification = Specification(
         "MinionDoublingStatTypes.dat": File(
             fields=(
                 Field(
-                    name="Id",
+                    name="Index",
                     type="int",
+                    unique=True,
                 ),
                 Field(
                     name="Stat",
