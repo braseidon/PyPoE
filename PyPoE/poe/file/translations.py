@@ -111,6 +111,7 @@ Warning Classes
 import io
 import os
 import re
+import struct
 import warnings
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable
@@ -1305,7 +1306,10 @@ class TQNumberFormat(TranslationQuantifier):
         elif self.dp == 0:
             return f"{int(v):n}"
         else:
-            formatted = "{0:.{dp}f}".format(v, dp=self.dp)
+            # The game works in 32-bit floats and prints like C's %.Nf, so narrow first:
+            # 387/60 is a hair below 6.45 as a float32 and shows as 6.4, not 6.5.
+            narrowed = struct.unpack("<f", struct.pack("<f", v))[0]
+            formatted = "{0:.{dp}f}".format(narrowed, dp=self.dp)
             if self.fixed:
                 return formatted
             else:

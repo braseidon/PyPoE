@@ -539,6 +539,19 @@ def test_custom_file():
     translations.get_custom_translation_file()
 
 
+@pytest.mark.parametrize(
+    "handler,value,expected",
+    [
+        ("per_minute_to_per_second", 387, "6.4"),
+        ("per_minute_to_per_second", 62133, "1035.6"),
+    ],
+)
+def test_number_format_rounding(handler, value, expected):
+    quantifier = translations.TranslationQuantifierHandler.handlers[handler]
+
+    assert quantifier.format(quantifier.handle(value)) == expected
+
+
 """def test_tag1_value1():
     t = ['life_regeneration_rate_+%']
     values = {
