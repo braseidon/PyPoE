@@ -783,6 +783,12 @@ MOD_TRANSLATION_MAP = {
     MOD_DOMAIN.DEEPWATER_BORDER: {
         "default": "deepwater_implicit_stat_descriptions.csd",
     },
+    MOD_DOMAIN.HARVEST_TREE: {
+        "default": "harvest_stat_descriptions.csd",
+    },
+    MOD_DOMAIN.LEGION_MONOLITH: {
+        "default": "legion_stat_descriptions.csd",
+    },
 }
 
 
