@@ -9425,8 +9425,9 @@ specification = Specification(
         "CharacterSkillDisplayMods.dat": File(
             fields=(
                 Field(
-                    name="Key0",  # generated (unstable)
+                    name="Mod",
                     type="ref|out",
+                    key="Mods.dat",
                 ),
                 Field(
                     name="SkillGem",
@@ -9434,7 +9435,7 @@ specification = Specification(
                     key="SkillGems.dat",
                 ),
                 Field(
-                    name="Flag0",  # generated (unstable)
+                    name="OffHandOnly",
                     type="bool",
                 ),
             ),
