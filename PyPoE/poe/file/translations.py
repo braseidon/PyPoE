@@ -2640,7 +2640,7 @@ def install_data_dependant_quantifiers(relational_reader: RelationalReader):
             table="UniqueMagesLegacy.dat64",
             index_start=1,
             value_column="DisplayText",
-            placeholder="Legacy of &lt;Utility Flask&gt;",
+            # no placeholder: the game prints the roll range as "Legacy of (Amethyst-Topaz)"
         )
 
     TranslationQuantifierHandler.init()
