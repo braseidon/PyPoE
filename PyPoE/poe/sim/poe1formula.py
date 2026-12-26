@@ -148,19 +148,16 @@ def gem_stat_requirement(level, gtype=GemTypes.support, multi=100):
     Calculates and returns the stat requirement for the specified level
     requirement.
 
-    A single closed form covers every gem type and every multiplier::
+    A single formula covers both gem types and every multiplier::
 
         (20 + (level - 3) * 3) * (multi / 100) ** 0.9 * stat_type
 
     where ``stat_type`` is 0.7 for active gems and 0.5 for support gems. The
-    result is rounded half up (the game rounds half up, not half to even).
-    Any multiplier is accepted, not just the values present in SkillGems.dat.
-
-    Requirements below 14 return 0, matching the game's display rule.
-
+    result is rounded half up, and results below 14 are returned as 0.
 
     .. warning::
-        This formula is reverse engineered and may break with game updates.
+        This formula is fitted to the requirements shown in game, not read from
+        the game files, and may break with updates.
 
     Parameters
     ----------
@@ -181,6 +178,7 @@ def gem_stat_requirement(level, gtype=GemTypes.support, multi=100):
     Raises
     ------
     ValueError
+        if multi is below 0
         if gtype is invalid
     """
     if gtype == GemTypes.active:
@@ -190,10 +188,13 @@ def gem_stat_requirement(level, gtype=GemTypes.support, multi=100):
     else:
         raise ValueError("Invalid gtype '%s'. Valid types are:\n%s" % (gtype, GemTypes))
 
+    if multi < 0:
+        raise ValueError("Unsupported multi '%s'" % multi)
+
     if level is None:
         return 0
     value = (20 + (level - 3) * 3) * (multi / 100) ** 0.9 * stat_type
-    # Round half up (the game rounds half up, not Python's round-half-to-even).
+    # math.floor(x + 0.5) rounds half up; round() rounds half to even.
     result = math.floor(value + 0.5)
     # Attribute requirements lower then 14 are not displayed in game.
     # TODO: Would it be more appropriate to output the result as-is and

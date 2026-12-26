@@ -39,6 +39,7 @@ TODO
 # Python
 import os
 import struct
+from types import SimpleNamespace
 
 # 3rd Party
 import pytest
@@ -47,6 +48,7 @@ import pytest
 from PyPoE.poe import poe1constants as constants
 from PyPoE.poe.file import dat
 from PyPoE.poe.file.specification import load
+from PyPoE.poe.file.specification.fields import Field, File, Specification, VirtualField
 
 # =============================================================================
 # Setup
@@ -171,6 +173,236 @@ def test_load():
 # DatValue instances are created by the script, so they don't contain any
 # error checking upon creation themselves.
 # Hence we just test for them working correctly with correct information.
+
+
+class TestDatRecord:
+    @staticmethod
+    def make_record(columns, values, virtual_fields=None):
+        parent = SimpleNamespace(
+            table_columns={name: {"index": index} for index, name in enumerate(columns)},
+            specification={"virtual_fields": virtual_fields or {}},
+            file_name="PassiveSkills.dat64",
+        )
+        record = dat.DatRecord(parent, 0)
+        record.extend(values)
+        return record
+
+    @pytest.mark.parametrize(
+        "column, requested_name",
+        (
+            ("PassiveSkillBuffs", "PassiveSkillBuffsKeys"),
+            ("PassiveSkillBuffsKeys", "PassiveSkillBuffs"),
+            ("BuffTemplates2", "BuffTemplatesKeys2"),
+            ("BuffTemplatesKeys2", "BuffTemplates2"),
+        ),
+    )
+    def test_common_alias_fallback(self, column, requested_name):
+        record = self.make_record((column,), (42,))
+
+        assert record[requested_name] == 42
+
+    def test_exact_column_precedes_alias_fallback(self):
+        record = self.make_record(
+            ("PassiveSkillBuffs", "PassiveSkillBuffsKeys"),
+            (42, 43),
+        )
+
+        assert record["PassiveSkillBuffsKeys"] == 43
+
+    def test_exact_virtual_field_precedes_alias_fallback(self):
+        record = self.make_record(
+            ("PassiveSkillBuffs", "VirtualValue"),
+            (42, 43),
+            virtual_fields={
+                "PassiveSkillBuffsKeys": {
+                    "fields": ("VirtualValue",),
+                    "zip": False,
+                    "alias": False,
+                }
+            },
+        )
+
+        assert record["PassiveSkillBuffsKeys"] == [43]
+
+    def test_common_alias_fallback_dereferences_dat_value(self):
+        record = self.make_record(
+            ("PassiveSkillBuffs",),
+            (dat.DatValue(value=42),),
+        )
+
+        assert record["PassiveSkillBuffsKeys"] == 42
+
+    def test_ambiguous_common_alias_raises_key_error(self):
+        record = self.make_record(("SkillKey", "SkillKeys"), (42, 43))
+
+        with pytest.raises(KeyError, match="No column Skill found in PassiveSkills.dat64"):
+            record["Skill"]
+
+    def test_virtual_fields_are_not_alias_fallback_targets(self):
+        record = self.make_record(
+            ("VirtualValue",),
+            (42,),
+            virtual_fields={
+                "PassiveSkillBuffsKeys": {
+                    "fields": ("VirtualValue",),
+                    "zip": False,
+                    "alias": False,
+                }
+            },
+        )
+
+        with pytest.raises(
+            KeyError, match="No column PassiveSkillBuffs found in PassiveSkills.dat64"
+        ):
+            record["PassiveSkillBuffs"]
+
+    def test_unknown_column_raises_key_error(self):
+        record = self.make_record(("PassiveSkillBuffs",), (42,))
+
+        with pytest.raises(KeyError, match="No column Unknown found in PassiveSkills.dat64"):
+            record["Unknown"]
+
+
+class TestDatReaderIndex:
+    @staticmethod
+    def make_reader(fields, virtual_fields=(), rows=()):
+        specification = Specification(
+            2,
+            {
+                "Test.dat": File(
+                    fields=tuple(fields),
+                    virtual_fields=tuple(virtual_fields),
+                )
+            },
+        )
+        reader = dat.DatReader("Test.dat", specification=specification)
+        for rowid, values in enumerate(rows):
+            record = dat.DatRecord(reader, rowid)
+            record.extend(values)
+            reader.table_data.append(record)
+        return reader
+
+    def test_build_index_resolves_buff_visuals_key(self):
+        reader = self.make_reader(
+            (Field(name="BuffVisuals", type="int"),),
+            rows=((42,),),
+        )
+
+        reader.build_index("BuffVisualsKey")
+
+        assert reader.index["BuffVisualsKey"][42].only() == reader[0]
+
+    def test_build_index_resolves_reverse_numbered_alias(self):
+        reader = self.make_reader(
+            (Field(name="BuffTemplatesKeys2", type="int"),),
+            rows=((42,),),
+        )
+
+        reader.build_index("BuffTemplates2")
+
+        assert reader.index["BuffTemplates2"][42].only() == reader[0]
+
+    def test_build_index_resolves_list_alias(self):
+        reader = self.make_reader(
+            (Field(name="PassiveSkillBuffs", type="ref|list|int"),),
+            rows=(([1, 2],),),
+        )
+
+        reader.build_index("PassiveSkillBuffsKeys")
+
+        assert reader.index["PassiveSkillBuffsKeys"][1].only() == reader[0]
+        assert reader.index["PassiveSkillBuffsKeys"][2].only() == reader[0]
+
+    def test_build_index_deduplicates_and_exposes_requested_names(self):
+        reader = self.make_reader(
+            (Field(name="BuffVisuals", type="int"),),
+            rows=((42,),),
+        )
+
+        reader.build_index((name for name in ("BuffVisualsKey", "BuffVisuals", "BuffVisualsKey")))
+
+        assert reader.index["BuffVisualsKey"] is reader.index["BuffVisuals"]
+        assert reader.index["BuffVisualsKey"][42].only() == reader[0]
+
+    def test_build_index_rebuild_updates_previously_exposed_aliases(self):
+        reader = self.make_reader(
+            (Field(name="BuffVisuals", type="int"),),
+            rows=((42,),),
+        )
+        reader.build_index("BuffVisualsKey")
+        old_index = reader.index["BuffVisualsKey"]
+
+        reader.build_index("BuffVisuals")
+
+        assert reader.index["BuffVisualsKey"] is reader.index["BuffVisuals"]
+        assert reader.index["BuffVisualsKey"] is not old_index
+        assert reader.index["BuffVisualsKey"][42].only() == reader[0]
+
+    def test_exact_column_precedes_common_alias(self):
+        reader = self.make_reader(
+            (
+                Field(name="BuffVisuals", type="int"),
+                Field(name="BuffVisualsKey", type="int"),
+            ),
+            rows=((41, 42),),
+        )
+
+        reader.build_index("BuffVisualsKey")
+
+        assert reader.index["BuffVisualsKey"].column == "BuffVisualsKey"
+        assert reader.index["BuffVisualsKey"][42].only() == reader[0]
+
+    def test_explicit_virtual_alias_precedes_common_alias(self):
+        reader = self.make_reader(
+            (
+                Field(name="BuffVisuals", type="int"),
+                Field(name="Target", type="int"),
+            ),
+            virtual_fields=(VirtualField(name="BuffVisualsKey", fields=("Target",), alias=True),),
+            rows=((41, 42),),
+        )
+
+        reader.build_index("BuffVisualsKey")
+
+        assert reader.index["BuffVisualsKey"].column == "Target"
+        assert reader.index["BuffVisualsKey"][42].only() == reader[0]
+
+    def test_automatic_index_preserves_unique_virtual_alias(self):
+        reader = self.make_reader(
+            (Field(name="Id", type="int", unique=True),),
+            virtual_fields=(VirtualField(name="IdAlias", fields=("Id",), alias=True),),
+            rows=((42,),),
+        )
+
+        reader.build_index()
+
+        assert reader.index["IdAlias"] is reader.index["Id"]
+        assert reader.index["Id"][42].only() == reader[0]
+
+    @pytest.mark.parametrize(
+        "columns, requested_name",
+        (
+            (("SkillKey", "SkillKeys"), "Skill"),
+            (("BuffVisuals",), "Unknown"),
+        ),
+    )
+    def test_ambiguous_or_unknown_index_name_raises_for_empty_table(self, columns, requested_name):
+        reader = self.make_reader(
+            tuple(Field(name=name, type="int") for name in columns),
+        )
+
+        with pytest.raises(KeyError):
+            reader.build_index(requested_name)
+
+    def test_non_alias_virtual_field_is_not_indexable(self):
+        reader = self.make_reader(
+            (Field(name="Target", type="int"),),
+            virtual_fields=(VirtualField(name="Combined", fields=("Target",)),),
+            rows=((42,),),
+        )
+
+        with pytest.raises(KeyError):
+            reader.build_index("Combined")
 
 
 class TestDatValue:

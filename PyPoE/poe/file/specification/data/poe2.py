@@ -22026,15 +22026,15 @@ specification = Specification(
                     type="ref|string",
                 ),
                 Field(
-                    name="Flag0",  # generated (unstable)
+                    name="Show",
                     type="bool",
                 ),
                 Field(
-                    name="Flag1",  # generated (unstable)
+                    name="PrimaryStatSetStats",
                     type="bool",
                 ),
                 Field(
-                    name="Flag2",  # generated (unstable)
+                    name="SkillDescription",
                     type="bool",
                 ),
             ),

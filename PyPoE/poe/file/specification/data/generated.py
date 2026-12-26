@@ -20995,7 +20995,7 @@ specification = Specification(
                     key="LabyrinthExclusionGroups.dat",
                 ),
                 Field(
-                    name="Unknown0",  # generated (unstable)
+                    name="Difficulty",
                     type="int",
                 ),
                 Field(
@@ -21003,7 +21003,7 @@ specification = Specification(
                     type="int",
                 ),
                 Field(
-                    name="Unknown2",  # generated (unstable)
+                    name="Section",
                     type="int",
                 ),
                 Field(
@@ -21044,11 +21044,11 @@ specification = Specification(
                     key="LabyrinthAreas.dat",
                 ),
                 Field(
-                    name="Float0",
+                    name="X",
                     type="float",
                 ),
                 Field(
-                    name="Float1",
+                    name="Y",
                     type="float",
                 ),
                 Field(
@@ -27158,7 +27158,7 @@ specification = Specification(
                     unique=True,
                 ),
                 Field(
-                    name="Unknown0",  # generated (unstable)
+                    name="StaticCount",
                     type="int",
                 ),
                 Field(
