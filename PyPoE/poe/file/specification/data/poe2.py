@@ -11043,8 +11043,9 @@ specification = Specification(
         "ConquerorsCurrencyTypes.dat": File(
             fields=(
                 Field(
-                    name="Key0",  # generated (unstable)
+                    name="BaseItemType",
                     type="ref|out",
+                    key="BaseItemTypes.dat",
                 ),
                 Field(
                     name="ItemClasses",
@@ -11052,11 +11053,11 @@ specification = Specification(
                     key="ItemClasses.dat",
                 ),
                 Field(
-                    name="Unknown0",  # generated (unstable)
+                    name="MaximumItemLevel",
                     type="int",
                 ),
                 Field(
-                    name="Unknown1",  # generated (unstable)
+                    name="MinimumModLevel",
                     type="int",
                 ),
                 Field(
